@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ceci AI - 自媒体选题小助手</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/lucide-react@latest"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    body { font-family: 'Inter', sans-serif; }
+    .animate-bounce { animation: bounce 1s infinite; }
+    @keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+    .animate-spin { animation: spin 1s linear infinite; }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    .animate-pulse { animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+  </style>
+</head>
+<body class="bg-[#FAF8F5]">
+  <div id="root"></div>
+  
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+    const { Send, Mic, FileText, X, Sparkles, ChevronLeft, PenTool, Lightbulb, MessageSquare, RefreshCw, Hash, ImageIcon, MessageCircle, Library, History: HistoryIcon, Plus, Trash2, Save, CheckCircle2 } = LucideReact;
+    
+    const API_KEY = "";
+    
+    function App() {
+      const [activeTab, setActiveTab] = useState('chat');
+      const [messages, setMessages] = useState([{ role: 'model', text: "哈喽！我是 ceci（AI版）✨ 作为一个懂文科生痛点的AI搭档，今天你想聊点什么灵感？" }]);
+      const [inputText, setInputText] = useState('');
+      const [isLoading, setIsLoading] = useState(false);
+      const [isGeneratingDraft, setIsGeneratingDraft] = useState(false);
+      const [scriptFormat, setScriptFormat] = useState('framework');
+      const [isDraftOpen, setIsDraftOpen] = useState(false);
+      const [draftData, setDraftData] = useState(null);
+      const [altTitles, setAltTitles] = useState([]);
+      const [isGeneratingTitles, setIsGeneratingTitles] = useState(false);
+      const [packaging, setPackaging] = useState(null);
+      const [isGeneratingPackaging, setIsGeneratingPackaging] = useState(false);
+      const [isListening, setIsListening] = useState(false);
+      const recognitionRef = useRef(null);
+      const messagesEndRef = useRef(null);
+      const [ideaBank, setIdeaBank] = useState(["对标爆款1：不要教小白写代码，教他们用自然语言当产品经理", "好金句：AI不会替代你，但比你先掌握AI的人会。"]);
+      const [newIdeaText, setNewIdeaText] = useState('');
+      const [draftHistory, setDraftHistory] = useState([]);
+      const [isSaved, setIsSaved] = useState(false);
+      const [toastMessage, setToastMessage] = useState('');
+      
+      const showToast = (msg) => { setToastMessage(msg); setTimeout(() => setToastMessage(''), 4000); };
+      
+      useEffect(() => { if (activeTab === 'chat') messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, activeTab]);
+      
+      const handleSendMessage = async () => {
+        if (!inputText.trim() || isLoading) return;
+        const newUserMessage = { role: 'user', text: inputText };
+        const updatedMessages = [...messages, newUserMessage];
+        setMessages(updatedMessages);
+        setInputText('');
+        setIsLoading(true);
+        
+        try {
+          const ideaBankContext = ideaBank.length > 0 ? `\n\n【专属灵感库参考】\n${ideaBank.map((idea, i) => `${i+1}. ${idea}`).join('\n')}` : '';
+          const systemInstruction = `【角色设定】你是"ceci（AI版）"，一个极具同理心、懂文科生痛点的AI自媒体内容产品搭档。${ideaBankContext}`;
+          
+          const formattedHistory = updatedMessages.map(msg => ({ role: msg.role === 'model' ? 'model' : 'user', parts: [{ text: msg.text }] }));
+          
+          const response = await fetch(`/api/chat`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ systemInstruction, contents: formattedHistory })
+          });
+          
+          const data = await response.json();
+          if (data.candidates && data.candidates[0].content.parts[0].text) {
+            setMessages(prev => [...prev, { role: 'model', text: data.candidates[0].content.parts[0].text }]);
+          } else { throw new Error("Invalid API response"); }
+        } catch (error) {
+          console.error("Chat Error:", error);
+          setMessages(prev => [...prev, { role: 'model', text: "哎呀，网络好像稍微卡了一下，能再发一次吗？🥹" }]);
+        } finally { setIsLoading(false); }
+      };
+      
+      const handleGenerateScript = async () => {
+        if (messages.length < 3) { showToast("咱们多聊几句再生成吧！"); return; }
+        setIsGeneratingDraft(true);
+        setIsDraftOpen(true);
+        setIsSaved(false);
+        
+        try {
+          const chatHistoryText = messages.map(m => `${m.role === 'user' ? 'Ceci' : 'AI'}: ${m.text}`).join('\n');
+          const formatInstruction = scriptFormat === 'framework' ? "文稿以【核心句 + 关键词提示】形式输出，每段50字以内。" : "请输出完整逐字口播稿，600-800字左右。";
+          
+          const prompt = `请阅读以下对话记录，提炼生成小红书口播视频文稿。\n\n【输出要求】JSON格式：{"title":"标题","framework":["要点1","要点2"],"script":{"problem":"提出问题","solution":"解决思路","teaching":"沉浸式教学","summary":"经验总结"}}\n\n对话记录：\n${chatHistoryText}`;
+          
+          const response = await fetch('/api/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ prompt, generationConfig: { responseMimeType: "application/json" } })
+          });
+          
+          const data = await response.json();
+          if (data.candidates && data.candidates[0].content.parts[0].text) {
+            const parsedDraft = JSON.parse(data.candidates[0].content.parts[0].text);
+            setDraftData(parsedDraft);
+            setAltTitles([]);
+            setPackaging(null);
+          } else { throw new Error("Invalid JSON response"); }
+        } catch (error) {
+          console.error("Generation Error:", error);
+          showToast("生成文稿时遇到了一点小麻烦，请重试！");
+          setIsDraftOpen(false);
+        } finally { setIsGeneratingDraft(false); }
+      };
+      
+      const handleGenerateTitles = async () => {
+        if (!draftData) return;
+        setIsGeneratingTitles(true);
+        try {
+          const prompt = `基于以下讲稿生成5个小红书标题：${JSON.stringify(draftData.script)}`;
+          const response = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt }) });
+          const data = await response.json();
+          if (data.candidates && data.candidates[0].content.parts[0].text) {
+            const result = JSON.parse(data.candidates[0].content.parts[0].text);
+            setAltTitles(result.titles || []);
+          }
+        } catch (error) { console.error(error); } finally { setIsGeneratingTitles(false); }
+      };
+      
+      const handleGeneratePackaging = async () => {
+        if (!draftData) return;
+        setIsGeneratingPackaging(true);
+        try {
+          const prompt = `作为小红书运营专家，提供包装方案：${JSON.stringify(draftData.script)}`;
+          const response = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt }) });
+          const data = await response.json();
+          if (data.candidates && data.candidates[0].content.parts[0].text) {
+            setPackaging(JSON.parse(data.candidates[0].content.parts[0].text));
+          }
+        } catch (error) { console.error(error); showToast("生成失败"); } finally { setIsGeneratingPackaging(false); }
+      };
+      
+      const toggleListening = () => {
+        if (isListening) { recognitionRef.current?.stop(); setIsListening(false); return; }
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRecognition) { showToast("浏览器不支持语音输入，建议换用Chrome"); return; }
+        const recognition = new SpeechRecognition(); recognition.lang = 'zh-CN';
+        recognition.onstart = () => setIsListening(true);
+        recognition.onend = () => setIsListening(false);
+        recognition.onerror = (e) => { setIsListening(false); showToast("语音错误: " + e.error); };
+        recognition.onresult = (e) => setInputText(prev => prev + e.results[0][0].transcript);
+        recognitionRef.current = recognition;
+        try { recognition.start(); } catch (e) { setIsListening(false); } 
+      };
+      
+      const handleCopyScript = () => {
+        if (!draftData) return;
+        let text = `标题：${draftData.title}\n\n【提出问题】\n${draftData.script.problem}\n【解决思路】\n${draftData.script.solution}\n【沉浸式教学】\n${draftData.script.teaching}\n【经验总结】\n${draftData.script.summary}`;
+        if (packaging) text += `\n\n【运营标签】\n${packaging.tags.map(t => '#' + t).join(' ')}\n【置顶评论】\n${packaging.commentHook}`;
+        const textarea = document.createElement("textarea"); textarea.value = text;
+        textarea.style.position = "absolute"; textarea.style.left = "-999999px";
+        document.body.appendChild(textarea); textarea.select();
+        try { document.execCommand('copy'); showToast("✅ 讲稿已复制！"); } catch (e) { showToast("复制失败"); } finally { textarea.remove(); }
+      };
+      
+      const handleSaveToHistory = () => {
+        if (!draftData) return;
+        const newItem = { id: Date.now(), date: new Date().toLocaleString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }), draftData, packaging, format: scriptFormat };
+        setDraftHistory(prev => [newItem, ...prev]);
+        setIsSaved(true);
+      };
+      
+      const loadHistoryItem = (item) => {
+        setDraftData(item.draftData); setPackaging(item.packaging);
+        if (item.format) setScriptFormat(item.format);
+        setIsSaved(true); setIsDraftOpen(true);
+        if (window.innerWidth < 768) setActiveTab('chat');
+      };
+      
+      const handleAddIdea = () => {
+        if (!newIdeaText.trim()) return;
+        setIdeaBank(prev => [newIdeaText.trim(), ...prev]);
+        setNewIdeaText('');
+      };
+      
+      return (
+        React.createElement('div', { className: 'flex h-screen w-full bg-[#FAF8F5] font-sans overflow-hidden text-stone-800 relative' }, [
+          toastMessage && React.createElement('div', { className: 'fixed top-8 left-1/2 -translate-x-1/2 z-[100] bg-stone-800 text-white px-6 py-3 rounded-full shadow-2xl text-[13px] font-medium flex items-center gap-3 animate-bounce' }, [
+            React.createElement('span', null, toastMessage),
+            React.createElement('button', { onClick: () => setToastMessage('') }, React.createElement(X, { size: 14 }))
+          ]),
+          
+          React.createElement('div', { className: `flex-1 flex flex-col h-full ${isDraftOpen ? 'md:mr-[420px]' : ''}` }, [
+            React.createElement('header', { className: 'bg-white border-b border-stone-100 shadow-sm z-10 flex flex-col' }, [
+              React.createElement('div', { className: 'px-6 py-4 flex items-center justify-between' }, [
+                React.createElement('div', { className: 'flex items-center gap-3' }, [
+                  React.createElement('div', { className: 'w-10 h-10 rounded-full bg-[#FF2442] flex items-center justify-center text-white font-bold' }, 'C'),
+                  React.createElement('div', null, [
+                    React.createElement('h1', { className: 'font-bold text-lg' }, 'ceci（AI版）'),
+                    React.createElement('p', { className: 'text-xs text-stone-400' }, '你的专属自媒体共创引擎')
+                  ])
+                ]),
+                React.createElement('button', { onClick: () => setIsDraftOpen(!isDraftOpen), className: 'md:hidden p-2' }, React.createElement(FileText, { size: 20 }))
+              ]),
+              React.createElement('div', { className: 'flex px-6 gap-6 text-sm font-medium border-t border-stone-50' }, [
+                React.createElement('button', { onClick: () => setActiveTab('chat'), className: `py-3 flex items-center gap-2 ${activeTab === 'chat' ? 'text-[#FF2442] border-b-2 border-[#FF2442]' : 'text-stone-500'}` }, [React.createElement(MessageSquare, { size: 16 }), '聊天共创']),
+                React.createElement('button', { onClick: () => setActiveTab('ideas'), className: `py-3 flex items-center gap-2 ${activeTab === 'ideas' ? 'text-[#FF2442] border-b-2 border-[#FF2442]' : 'text-stone-500'}` }, [React.createElement(Library, { size: 16 }), '灵感库']),
+                React.createElement('button', { onClick: () => setActiveTab('history'), className: `py-3 flex items-center gap-2 ${activeTab === 'history' ? 'text-[#FF2442] border-b-2 border-[#FF2442]' : 'text-stone-500'}` }, [React.createElement(HistoryIcon, { size: 16 }), '历史记录'])
+              ])
+            ]),
+            
+            React.createElement('div', { className: 'flex-1 overflow-hidden relative' }, [
+              // Chat Tab
+              React.createElement('div', { className: `absolute inset-0 flex flex-col ${activeTab === 'chat' ? 'opacity-100 z-10' : 'opacity-0 pointer-events-none'}` }, [
+                React.createElement('div', { className: 'flex-1 overflow-y-auto p-4 space-y-6' }, [
+                  ...messages.map((msg, idx) => React.createElement('div', { key: idx, className: `flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}` }, 
+                    React.createElement('div', { className: `max-w-[85%] md:max-w-[75%] rounded-2xl px-5 py-3 ${msg.role === 'user' ? 'bg-[#FF2442] text-white' : 'bg-white text-stone-700 border'}` }, msg.text)
+                  )),
+                  isLoading && React.createElement('div', { className: 'flex justify-start' }, React.createElement('div', { className: 'bg-white border rounded-2xl px-5 py-4 flex gap-1' }, [
+                    React.createElement('div', { className: 'w-2 h-2 rounded-full bg-stone-300 animate-bounce' }),
+                    React.createElement('div', { className: 'w-2 h-2 rounded-full bg-stone-300 animate-bounce', style: { animationDelay: '0.15s' } }),
+                    React.createElement('div', { className: 'w-2 h-2 rounded-full bg-stone-300 animate-bounce', style: { animationDelay: '0.3s' } })
+                  ])),
+                  React.createElement('div', { ref: messagesEndRef })
+                ]),
+                React.createElement('div', { className: 'bg-white border-t p-4' }, [
+                  React.createElement('div', { className: 'flex items-center justify-between mb-3' }, [
+                    React.createElement('div', { className: 'flex gap-1 bg-[#F6F5F4] p-1 rounded-lg' }, [
+                      React.createElement('button', { onClick: () => setScriptFormat('framework'), className: `px-3 py-1.5 text-xs rounded-md ${scriptFormat === 'framework' ? 'bg-white text-[#FF2442] shadow' : 'text-stone-500'}` }, '大纲提示词'),
+                      React.createElement('button', { onClick: () => setScriptFormat('full'), className: `px-3 py-1.5 text-xs rounded-md ${scriptFormat === 'full' ? 'bg-white text-[#FF2442] shadow' : 'text-stone-500'}` }, '完整口播稿')
+                    ]),
+                    React.createElement('button', { onClick: handleGenerateScript, disabled: isGeneratingDraft || isLoading, className: 'flex items-center gap-2 text-sm text-white bg-[#FF2442] px-5 py-2 rounded-full disabled:opacity-50' }, [
+                      React.createElement(Sparkles, { size: 16 }), isGeneratingDraft ? '正在提炼...' : '生成文稿'
+                    ])
+                  ]),
+                  React.createElement('div', { className: 'flex items-end gap-2 bg-[#F6F5F4] p-2 rounded-3xl' }, [
+                    React.createElement('button', { onClick: toggleListening, className: `p-2.5 rounded-full ${isListening ? 'text-[#FF2442] animate-pulse' : 'text-stone-400'}` }, React.createElement(Mic, { size: 22 })),
+                    React.createElement('textarea', { value: inputText, onChange: e => setInputText(e.target.value), onKeyDown: e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSendMessage(); } }, placeholder: '跟 ceci 聊聊你的新想法...', className: 'flex-1 bg-transparent border-none resize-none py-3 min-h-[44px] outline-none', rows: 1 }),
+                    React.createElement('button', { onClick: handleSendMessage, disabled: !inputText.trim() || isLoading, className: 'p-2.5 bg-[#FF2442] text-white rounded-full disabled:opacity-50' }, React.createElement(Send, { size: 20 }))
+                  ])
+                ])
+              ]),
+              
+              // Ideas Tab
+              React.createElement('div', { className: `absolute inset-0 bg-[#FAF8F5] overflow-y-auto p-6 ${activeTab === 'ideas' ? 'opacity-100 z-10' : 'opacity-0 pointer-events-none'}` }, [
+                React.createElement('div', { className: 'max-w-3xl mx-auto space-y-6' }, [
+                  React.createElement('div', { className: 'bg-white p-5 rounded-2xl' }, [
+                    React.createElement('h2', { className: 'font-bold text-lg mb-2 flex items-center gap-2' }, [React.createElement(Library, { className: 'text-[#FF2442]' }), '投喂你的灵感']),
+                    React.createElement('textarea', { value: newIdeaText, onChange: e => setNewIdeaText(e.target.value), placeholder: '存入灵感库...', className: 'w-full bg-[#F6F5F4] p-3 rounded-xl text-sm resize-none min-h-[80px] mb-3' }),
+                    React.createElement('button', { onClick: handleAddIdea, disabled: !newIdeaText.trim(), className: 'bg-stone-800 text-white px-4 py-2 rounded-lg text-sm disabled:opacity-50' }, '存入灵感库')
+                  ]),
+                  React.createElement('div', { className: 'space-y-3' }, [
+                    React.createElement('h3', { className: 'text-sm font-bold text-stone-400 uppercase' }, `已存素材 (${ideaBank.length})`),
+                    ...ideaBank.map((idea, idx) => React.createElement('div', { key: idx, className: 'bg-white p-4 rounded-xl flex justify-between' }, [
+                      React.createElement('p', { className: 'text-[15px]' }, idea),
+                      React.createElement('button', { onClick: () => setIdeaBank(prev => prev.filter((_, i) => i !== idx)) }, React.createElement(Trash2, { size: 16, className: 'text-stone-300' }))
+                    ]))
+                  ])
+                ])
+              ]),
+              
+              // History Tab
+              React.createElement('div', { className: `absolute inset-0 bg-[#FAF8F5] overflow-y-auto p-6 ${activeTab === 'history' ? 'opacity-100 z-10' : 'opacity-0 pointer-events-none'}` }, [
+                React.createElement('div', { className: 'max-w-3xl mx-auto' }, [
+                  draftHistory.length === 0 ? React.createElement('div', { className: 'text-center py-20 text-stone-400' }, '暂无保存的讲稿记录') :
+                  React.createElement('div', { className: 'grid grid-cols-1 md:grid-cols-2 gap-4' }, 
+                    draftHistory.map(item => React.createElement('div', { key: item.id, onClick: () => loadHistoryItem(item), className: 'bg-white p-5 rounded-2xl cursor-pointer hover:border-[#FF2442]' }, [
+                      React.createElement('div', { className: 'flex justify-between mb-2' }, [
+                        React.createElement('span', { className: 'text-xs text-stone-400' }, item.date),
+                        React.createElement('span', { className: 'text-[10px] text-stone-400 border px-1.5 rounded' }, item.format === 'full' ? '完整稿' : '大纲')
+                      ]),
+                      React.createElement('h3', { className: 'font-bold line-clamp-2' }, item.draftData.title),
+                      React.createElement('p', { className: 'text-sm text-stone-500 line-clamp-2 mt-2' }, item.draftData.script.problem)
+                    ]))
+                  )
+                ])
+              ])
+            ])
+          ]),
+          
+          // Draft Panel
+          React.createElement('div', { className: `fixed inset-y-0 right-0 w-[90%] max-w-[420px] bg-white shadow-2xl transform transition-transform z-20 flex flex-col ${isDraftOpen ? 'translate-x-0' : 'translate-x-full'}` }, [
+            React.createElement('div', { className: 'px-5 py-4 border-b flex justify-between items-center' }, [
+              React.createElement('div', { className: 'flex items-center gap-2 font-bold' }, [
+                React.createElement(FileText, { size: 18, className: 'text-[#FF2442]' }), '实时成稿区'
+              ]),
+              React.createElement('div', { className: 'flex items-center gap-2' }, [
+                draftData && React.createElement('button', { onClick: handleSaveToHistory, disabled: isSaved, className: `px-3 py-1.5 rounded-full text-xs ${isSaved ? 'text-green-600' : 'bg-stone-100'}` }, isSaved ? '已保存' : '保存记录'),
+                React.createElement('button', { onClick: () => setIsDraftOpen(false) }, React.createElement(X, { size: 20 }))
+              ])
+            ]),
+            React.createElement('div', { className: 'flex-1 overflow-y-auto p-5 bg-[#FAF8F5]' }, [
+              isGeneratingDraft ? React.createElement('div', { className: 'h-full flex flex-col items-center justify-center' }, [
+                React.createElement('div', { className: 'w-12 h-12 rounded-full border-4 border-red-100 border-t-[#FF2442] animate-spin' }),
+                React.createElement('p', { className: 'mt-4 text-[#FF2442] animate-pulse' }, '正在用Ceci的语气组织内容...')
+              ]) : draftData ? React.createElement('div', { className: 'space-y-6' }, [
+                React.createElement('div', { className: 'bg-white p-4 rounded-2xl' }, [
+                  React.createElement('div', { className: 'flex justify-between mb-3' }, [
+                    React.createElement('div', { className: 'text-xs text-stone-400 uppercase' }, [React.createElement(Lightbulb, { size: 14 }), ' 小红书标题']),
+                    React.createElement('button', { onClick: handleGenerateTitles, disabled: isGeneratingTitles, className: 'text-xs text-[#FF2442]' }, isGeneratingTitles ? '生成中...' : '换一批')
+                  ]),
+                  React.createElement('h2', { className: 'font-bold text-lg' }, draftData.title),
+                  altTitles.length > 0 && React.createElement('div', { className: 'mt-3 pt-3 border-t space-y-2' }, 
+                    altTitles.map((t, i) => React.createElement('div', { key: i, onClick: () => setDraftData({...draftData, title: t}), className: 'text-sm cursor-pointer hover:text-[#FF2442]' }, '• ' + t)))
+                ]),
+                React.createElement('div', { className: 'bg-white p-4 rounded-2xl' }, [
+                  React.createElement('div', { className: 'text-xs text-stone-400 uppercase mb-3' }, [React.createElement(PenTool, { size: 14 }), ' 视频结构框架']),
+                  React.createElement('ul', { className: 'space-y-2' }, draftData.framework.map((item, i) => React.createElement('li', { key: i, className: 'text-sm' }, [React.createElement('span', { className: 'text-[#FF2442] font-bold' }, i+1+'. '), item])))
+                ]),
+                React.createElement('div', { className: 'bg-white p-4 rounded-2xl' }, [
+                  React.createElement('div', { className: 'text-xs text-stone-400 uppercase mb-4' }, [React.createElement(MessageSquare, { size: 14 }), ' ' + (scriptFormat === 'full' ? '完整口播讲稿' : '提词器大纲')]),
+                  React.createElement('div', { className: 'space-y-4 text-[15px]' }, [
+                    React.createElement('div', null, [React.createElement('span', { className: 'text-xs bg-stone-100 px-2 py-0.5 rounded' }, '提出问题'), React.createElement('p', { className: 'mt-1 whitespace-pre-wrap' }, draftData.script.problem)]),
+                    React.createElement('div', null, [React.createElement('span', { className: 'text-xs bg-stone-100 px-2 py-0.5 rounded' }, '解决思路'), React.createElement('p', { className: 'mt-1 whitespace-pre-wrap' }, draftData.script.solution)]),
+                    React.createElement('div', null, [React.createElement('span', { className: 'text-xs bg-stone-100 px-2 py-0.5 rounded' }, '沉浸式教学'), React.createElement('p', { className: 'mt-1 bg-yellow-50 p-3 rounded-lg whitespace-pre-wrap' }, draftData.script.teaching)]),
+                    React.createElement('div', null, [React.createElement('span', { className: 'text-xs bg-red-50 text-[#FF2442] px-2 py-0.5 rounded' }, '经验总结'), React.createElement('p', { className: 'mt-1 font-medium whitespace-pre-wrap' }, draftData.script.summary)])
+                  ])
+                ]),
+                packaging ? React.createElement('div', { className: 'bg-gradient-to-br from-red-50 to-white p-4 rounded-2xl' }, [
+                  React.createElement('div', { className: 'text-xs text-[#FF2442] uppercase mb-4' }, [React.createElement(Sparkles, { size: 14 }), ' 小红书包装方案']),
+                  React.createElement('div', { className: 'space-y-3' }, [
+                    React.createElement('div', null, [React.createElement('div', { className: 'text-xs text-stone-500' }, '封面设计'), React.createElement('p', { className: 'bg-white p-2 rounded-lg text-sm' }, packaging.coverIdea)]),
+                    React.createElement('div', null, [React.createElement('div', { className: 'text-xs text-stone-500' }, '评论互动'), React.createElement('p', { className: 'bg-white p-2 rounded-lg text-sm' }, packaging.commentHook)]),
+                    React.createElement('div', null, [React.createElement('div', { className: 'text-xs text-stone-500' }, '流量标签'), React.createElement('div', { className: 'flex gap-1 flex-wrap' }, packaging.tags.map((tag, i) => React.createElement('span', { key: i, className: 'text-xs text-[#FF2442] bg-white px-2 py-1 rounded-full' }, '#' + tag)))])
+                  ])
+                ]) : React.createElement('button', { onClick: handleGeneratePackaging, disabled: isGeneratingPackaging, className: 'w-full py-3 bg-red-50 text-[#FF2442] border rounded-xl disabled:opacity-50' }, [React.createElement(Sparkles, { size: 16 }), isGeneratingPackaging ? '生成中...' : '✨ 一键生成小红书包装方案']),
+                React.createElement('button', { onClick: handleCopyScript, className: 'w-full py-3 bg-[#FF2442] text-white rounded-xl font-medium' }, '复制讲稿去拍摄')
+              ]) : React.createElement('div', { className: 'h-full flex items-center justify-center text-stone-400 opacity-50' }, [
+                React.createElement('div', { className: 'text-center' }, [React.createElement(FileText, { size: 48 }), React.createElement('p', { className: 'mt-2' }, '这里还空空如也')])
+              ])
+            ])
+          ]),
+          
+          isDraftOpen && React.createElement('div', { className: 'fixed inset-0 bg-black/10 z-10 md:hidden', onClick: () => setIsDraftOpen(false) })
+        ])
+      );
+    }
+    
+    ReactDOM.render(React.createElement(App), document.getElementById('root'));
+  </script>
+</body>
+</html>
